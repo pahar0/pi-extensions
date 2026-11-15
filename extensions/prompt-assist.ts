@@ -183,8 +183,8 @@ Return the empty JSON string "" to abstain. No code fences or explanation.
 	"next-message": `
 ## Mode: Suggest the next message
 
-Choose one plausible, grounded next user message for an empty editor.
-Abstain only when every concrete follow-up would be arbitrary or invent a new goal.
+Choose the most plausible next user message for an empty editor, even when the previous task is complete.
+Make a best-effort prediction from the conversation; do not abstain or return null.
 
 ### Guidelines
 
@@ -205,7 +205,7 @@ Only use these when supported by the user's request and conversation:
 
 ### Output
 
-Return ONLY a valid JSON object with exactly one key, "suggestion": a single-line message of at most ${MAX_SUGGESTION_CHARS} characters, or null to abstain.
+Return ONLY a valid JSON object with exactly one key, "suggestion": a non-empty single-line message of at most ${MAX_SUGGESTION_CHARS} characters.
 No code fences or explanation.
 `.trim(),
 };
@@ -250,9 +250,15 @@ export async function generateSuggestion(
 	if (response.stopReason === "error") {
 		throw new Error(response.errorMessage?.trim() || "The model could not generate a suggestion");
 	}
-	if (response.stopReason !== "stop" || response.content.some((block) => block.type === "toolCall")) return "";
+	if (response.stopReason !== "stop" || response.content.some((block) => block.type === "toolCall")) {
+		if (kind === "next-message") throw new Error("The model did not finish with a text-only suggestion");
+		return "";
+	}
 	const text = response.content.filter((block) => block.type === "text").map((block) => block.text).join("\n");
-	return kind === "next-message" ? parseNextMessage(text) : suggestionSuffix(draft, parseModelCompletion(text));
+	if (kind === "completion") return suggestionSuffix(draft, parseModelCompletion(text));
+	const suggestion = parseNextMessage(text);
+	if (!suggestion) throw new Error("The model did not return a valid, non-empty next-message suggestion");
+	return suggestion;
 }
 
 type EditorFactory = Exclude<ReturnType<ExtensionContext["ui"]["getEditorComponent"]>, undefined>;
@@ -274,7 +280,7 @@ interface PromptAssistEditorOptions {
 	contextKey: () => string;
 	styleSuggestion: (text: string) => string;
 	styleLoading: (text: string) => string;
-	onEmpty: () => void;
+	onEmpty: (kind: SuggestionKind) => void;
 	onUnavailable: (reason: string) => void;
 	onEmptyDraft: () => void;
 	onError: (error: unknown) => void;
@@ -486,7 +492,7 @@ class PromptAssistEditor extends CustomEditor {
 				|| this.options.contextKey() !== contextKey || this.options.unavailableReason()
 				|| this.getText() !== editorText || !this.isCursorAtEnd()) return;
 			if (!text) {
-				this.options.onEmpty();
+				this.options.onEmpty(kind);
 				return;
 			}
 			this.suggestion = { text, contextKey, editorText };
@@ -542,7 +548,8 @@ export default function promptAssist(pi: ExtensionAPI) {
 				contextKey: () => currentContext ? suggestionContextKey(currentContext) : "",
 				styleSuggestion: (text) => (currentContext ?? ctx).ui.theme.fg("dim", text),
 				styleLoading: (text) => (currentContext ?? ctx).ui.theme.fg("accent", text),
-				onEmpty: () => currentContext?.ui.notify("The model returned no grounded suggestion", "warning"),
+				onEmpty: (kind) => currentContext?.ui.notify(kind === "next-message"
+					? "No conversation context is available yet" : "No completion for this draft", "info"),
 				onUnavailable: (reason) => currentContext?.ui.notify(reason, "warning"),
 				onEmptyDraft: () => currentContext?.ui.notify("Type something, or clear the editor to suggest a next message", "warning"),
 				onError: (error) => currentContext?.ui.notify(`Prompt assist: ${error instanceof Error ? error.message : String(error)}`, "error"),
