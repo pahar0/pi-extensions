@@ -9,7 +9,7 @@ import { DiffReviewScreen } from "./ui.ts";
 const ShowDiffParams = Type.Object({
   paths: Type.Optional(Type.Array(Type.String({ minLength: 1 }), {
     minItems: 1, maxItems: MAX_REVIEW_PATHS,
-    description: "File, directory, or repository paths (absolute, relative to cwd, or ~/). Defaults to the current directory.",
+    description: "File, directory, or repository paths inside Git working trees (absolute, relative to cwd, or ~/). Defaults to the current directory, which must also be inside a Git working tree.",
   })),
 });
 
@@ -60,7 +60,7 @@ export default function diffExtension(pi: ExtensionAPI): void {
   };
 
   pi.registerCommand("diff", {
-    description: "Review Git changes for [paths...] across repositories (default: cwd) and send annotated feedback to Pi",
+    description: "Review and annotate Git changes across repositories; [paths...] (default: cwd) must be inside Git working trees",
     handler: async (args, ctx) => {
       if (ctx.mode !== "tui") {
         ctx.ui.notify("/diff needs Pi's interactive terminal UI.", "warning");
@@ -94,7 +94,7 @@ export default function diffExtension(pi: ExtensionAPI): void {
   pi.registerTool({
     name: "show_diff",
     label: "Show Diff",
-    description: "Open the interactive Git diff viewer when the user asks to see diffs or changes. Shows uncommitted changes only. Pass file, directory, or repository paths matching the requested scope; omit paths to use the current directory.",
+    description: "Open the interactive Git diff viewer when the user asks to see diffs or changes. Shows uncommitted changes only. Pass file, directory, or repository paths matching the requested scope; omit paths to use the current directory. Each path must be inside a Git working tree; if paths are omitted, the current directory must be inside one.",
     promptSnippet: "Show and annotate uncommitted Git changes in an interactive viewer",
     promptGuidelines: ["When the user asks to see diffs or changes, use show_diff with paths matching the requested scope."],
     parameters: ShowDiffParams,
