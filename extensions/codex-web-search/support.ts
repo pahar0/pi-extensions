@@ -66,6 +66,37 @@ export async function abortableDelay(ms: number, signal?: AbortSignal): Promise<
 	});
 }
 
+export interface WebErrorPresentation {
+	label: "Unavailable" | "Invalid request" | "Tool error";
+	severity: "warning" | "error";
+}
+
+/** Presentation metadata for newly completed failed web calls. Unknown failures stay errors. */
+export function webErrorPresentation(message: string): WebErrorPresentation {
+	const text = message.slice(0, 16_000)
+		.split(/\s+Local HTTP fetch also failed:/i, 1)[0]!
+		.split(/<\?xml\b|<!doctype\b|<html\b|<Error\b/i, 1)[0]!
+		.replace(/^Codex web backend returned Internal Error[.:]?\s*/i, "")
+		.replace(/^Codex cannot perform this media operation:\s*/i, "")
+		.replace(/\s+/g, " ").trim();
+
+	if (
+		/^(?:Invalid (?:URL|domain filter|IANA timezone):|Domain filters cannot|Search queries cannot|Find patterns? cannot|web_run requires|url_or_ref must|Unknown or expired (?:reference|search_session):)/i.test(text) ||
+		/^(?:A (?:batch|reference) must use|The requested mode differs|Batched references must|This URL belongs to multiple|Reference \S+ (?:does not belong|is ambiguous)|The web-search session changed)/i.test(text) ||
+		/^(?:A (?:query )?domain cannot|Query domains must|Conversation context is disabled|The user must (?:enable|opt in)|--web-search-mode must)/i.test(text) ||
+		/^(?:Invalid URL:|Direct fetch only supports|URLs containing credentials|Port \d+ is not allowed|Private, local, or reserved address|Local hostname is not allowed|DNS for \S+ resolved to a private|Codex refused to open)/i.test(text) ||
+		/^(?:Unable to resolve (?:click|open|find|screenshot) call|screenshot is not supported|unsupported (?:command|operation))/i.test(text)
+	) return { label: "Invalid request", severity: "warning" };
+
+	if (
+		/^(?:Source fetch failed: HTTP \d{3}\b|Direct fetch (?:returned HTTP \d{3}\b|timed out\b|exceeded \d+ redirects\b|body exceeds\b|rejected (?:binary|non-text)\b|failed:))/i.test(text) ||
+		/^(?:Failed to fetch https?:\/\/\S+|URL https?:\/\/\S+ is not accessible via this tool\b|DNS lookup (?:failed|returned no addresses)\b|Unsupported Content-Encoding:|Failed while reading response body:|HTTP \d{3} redirect did not include a Location header)/i.test(text) ||
+		/^(?:Codex direct search returned HTTP (?:408|429|5\d{2})\b|Codex direct search request failed:|Failed reading Codex response:|Upstream worker timed out\b|The operation was aborted due to timeout\b|Web request cancelled\b)/i.test(text)
+	) return { label: "Unavailable", severity: "warning" };
+
+	return { label: "Tool error", severity: "error" };
+}
+
 export class PageCache<T extends { text: string }> {
 	private readonly entries = new Map<string, { value: T; at: number; bytes: number }>();
 	private totalBytes = 0;

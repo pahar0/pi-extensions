@@ -1,12 +1,11 @@
-import { StringEnum } from "@earendil-works/pi-ai";
 import { Type, type Static } from "typebox";
 
-export const ResponseLength = StringEnum(["short", "medium", "long"] as const, {
-	description: "Amount of content to return. Defaults to medium.",
+export const ResponseLength = Type.Enum(["short", "medium", "long"] as const, {
+	type: "string", description: "Amount of content to return. Defaults to medium.",
 });
-const ContextSize = StringEnum(["low", "medium", "high"] as const);
-export const SearchMode = StringEnum(["cached", "indexed", "live"] as const, {
-	description: "Search access mode. Defaults to live; cached/indexed never use the local HTTP fallback.",
+const ContextSize = Type.Enum(["low", "medium", "high"] as const, { type: "string" });
+export const SearchMode = Type.Enum(["cached", "indexed", "live"] as const, {
+	type: "string", description: "Search access mode. Defaults to live; cached/indexed never use the local HTTP fallback.",
 });
 const Domains = Type.Array(Type.String({ minLength: 1, maxLength: 253 }), { maxItems: 100 });
 const Target = Type.String({ minLength: 1, maxLength: 8_000, description: "Public HTTP(S) URL or a reference returned by a web tool." });
@@ -63,11 +62,11 @@ export const CommandsSchema = Type.Object({
 	click: batch(Type.Object({ ref_id: Target, id: Type.Integer({ minimum: 0 }) }, { additionalProperties: false })),
 	find: batch(Type.Object({ ref_id: Target, pattern: Type.String({ minLength: 1, maxLength: 1_000 }) }, { additionalProperties: false })),
 	screenshot: batch(Type.Object({ ref_id: Target, pageno: Type.Integer({ minimum: 0, description: "Zero-based PDF page. Experimental; backend support varies." }) }, { additionalProperties: false }), 4),
-	finance: batch(Type.Object({ ticker: Type.String({ minLength: 1, maxLength: 40 }), type: StringEnum(["equity", "fund", "crypto", "index"] as const), market: Type.Optional(Type.String({ maxLength: 20 })) }, { additionalProperties: false }), 4),
+	finance: batch(Type.Object({ ticker: Type.String({ minLength: 1, maxLength: 40 }), type: Type.Enum(["equity", "fund", "crypto", "index"] as const, { type: "string" }), market: Type.Optional(Type.String({ maxLength: 20 })) }, { additionalProperties: false }), 4),
 	weather: batch(Type.Object({ location: Type.String({ minLength: 1, maxLength: 200 }), start: Type.Optional(Type.String({ pattern: "^\\d{4}-\\d{2}-\\d{2}$" })), duration: Type.Optional(Type.Integer({ minimum: 1, maximum: 30 })) }, { additionalProperties: false }), 4),
 	sports: batch(Type.Object({
-		tool: Type.Optional(Type.Literal("sports")), fn: StringEnum(["schedule", "standings"] as const),
-		league: StringEnum(["nba", "wnba", "nfl", "nhl", "mlb", "epl", "ncaamb", "ncaawb", "ipl"] as const),
+		tool: Type.Optional(Type.Literal("sports")), fn: Type.Enum(["schedule", "standings"] as const, { type: "string" }),
+		league: Type.Enum(["nba", "wnba", "nfl", "nhl", "mlb", "epl", "ncaamb", "ncaawb", "ipl"] as const, { type: "string" }),
 		team: Type.Optional(Type.String({ minLength: 1, maxLength: 40 })), opponent: Type.Optional(Type.String({ minLength: 1, maxLength: 40 })),
 		date_from: Type.Optional(Type.String({ pattern: "^\\d{4}-\\d{2}-\\d{2}$" })), date_to: Type.Optional(Type.String({ pattern: "^\\d{4}-\\d{2}-\\d{2}$" })),
 		num_games: Type.Optional(Type.Integer({ minimum: 1, maximum: 100 })), locale: Type.Optional(Type.String({ minLength: 1, maxLength: 40 })),
@@ -82,8 +81,8 @@ export const WebRunParams = Type.Object({
 	image_settings: Type.Optional(Type.Object({ max_results: Type.Optional(Type.Integer({ minimum: 1, maximum: 10 })), caption: Type.Optional(Type.Boolean()) }, { additionalProperties: false })),
 }, { additionalProperties: false });
 export const WebOutputSchema = Type.Object({
-	operation: StringEnum(["search", "fetch", "find", "run"] as const),
-	backend: StringEnum(["codex-direct", "http-direct"] as const),
+	operation: Type.Enum(["search", "fetch", "find", "run"] as const, { type: "string" }),
+	backend: Type.Enum(["codex-direct", "http-direct"] as const, { type: "string" }),
 	untrusted: Type.Literal(true),
 	text: Type.String(),
 	search_session: Type.Optional(Type.String()),

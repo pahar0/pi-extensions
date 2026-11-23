@@ -29,12 +29,16 @@ import { Text, getImageDimensions } from "@earendil-works/pi-tui";
 import { convert as htmlToText } from "html-to-text";
 import ipaddr from "ipaddr.js";
 import { parseHTML } from "linkedom";
+import type { TSchema } from "typebox";
 import {
 	WebSearchParams, WebFetchParams, WebFindParams, WebRunParams, WebOutputSchema,
 	type WebFetchInput, type WebFindInput, type WebRunInput, type WebOutput,
 	type SearchCommands, type SearchSettings, type SearchInput, type SearchOptionsInput, type SearchModeValue, type ResponseLengthValue,
 } from "./codex-web-search/schema.ts";
-import { PageCache, abortableDelay, recentSearchInput, retryAfterDelay } from "./codex-web-search/support.ts";
+import {
+	PageCache, abortableDelay, recentSearchInput, retryAfterDelay, truncateUtf8,
+	webErrorPresentation, type WebErrorPresentation,
+} from "./codex-web-search/support.ts";
 export type { WebSearchInput, WebFetchInput, WebFindInput, WebRunInput, WebOutput } from "./codex-web-search/schema.ts";
 
 const PROVIDER_ID = "openai-codex";
@@ -43,6 +47,7 @@ const DEFAULT_CODEX_TIMEOUT_MS = 45_000;
 const DEFAULT_HTTP_TIMEOUT_MS = 30_000;
 const MAX_SESSIONS = 128;
 const MAX_ERROR_BODY_CHARS = 4_000;
+const MAX_ERROR_MESSAGE_BYTES = 1_024;
 const MAX_RESULT_SNIPPET_CHARS = 1_200;
 const MAX_DIRECT_BODY_BYTES = 5 * 1024 * 1024;
 const MAX_DIRECT_REDIRECTS = 5;
@@ -137,6 +142,7 @@ interface OutputInfo {
 }
 
 interface WebToolDetails {
+	webFailure?: WebErrorPresentation;
 	operation: Operation;
 	backend: OperationResult["backend"];
 	searchSession?: PersistedSearchSession;
@@ -1432,6 +1438,23 @@ export default function codexWebSearchExtension(pi: ExtensionAPI, dependencies: 
 			return new Text(theme.fg("toolTitle", theme.bold(`${name} `)) + theme.fg("muted", `${pattern ? `“${pattern}” in ` : ""}${target}`), 0, 0);
 		};
 	}
+	function registerWebTool<TParams extends TSchema>(tool: ToolDefinition<TParams, WebToolDetails>): void {
+		pi.registerTool({
+			...tool,
+			async execute(...args) {
+				try { return await tool.execute(...args); }
+				catch (error) {
+					// Bound surfaced errors after classification, retries, and fallback handling.
+					const failure = error instanceof Error ? error : new Error(String(error));
+					if (Buffer.byteLength(failure.message) > MAX_ERROR_MESSAGE_BYTES) {
+						const suffix = "… [truncated]";
+						failure.message = truncateUtf8(failure.message, MAX_ERROR_MESSAGE_BYTES - Buffer.byteLength(suffix)) + suffix;
+					}
+					throw failure;
+				}
+			},
+		});
+	}
 	const common = {
 		outputSchema: WebOutputSchema,
 		annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: false, openWorldHint: true },
@@ -1442,7 +1465,9 @@ export default function codexWebSearchExtension(pi: ExtensionAPI, dependencies: 
 				const content = result.content.find((item) => item.type === "text");
 				const args = isRecord(context.args) ? context.args : {};
 				const target = typeof args.url_or_ref === "string" ? args.url_or_ref : undefined;
-				let text = theme.fg("error", `✗ ${content?.type === "text" ? formatWebErrorForDisplay(content.text, target) : "Web request failed"}`);
+				const presentation = result.details?.webFailure;
+				const summary = content?.type === "text" ? formatWebErrorForDisplay(content.text, target) : "Web request failed";
+				let text = theme.fg(presentation?.severity ?? "error", `${presentation ? `${presentation.label} · ` : ""}${summary}`);
 				if (options.expanded && content?.type === "text") {
 					const diagnostic = truncateHead(content.text.replace(/\s+Local HTTP fetch also failed:/i, "\nLocal HTTP fetch also failed:"), { maxLines: 30, maxBytes: MAX_ERROR_BODY_CHARS });
 					text += `\n${theme.fg("dim", diagnostic.content)}`;
@@ -1450,7 +1475,7 @@ export default function codexWebSearchExtension(pi: ExtensionAPI, dependencies: 
 				return new Text(text, 0, 0);
 			}
 			const details = result.details;
-			let text = theme.fg("success", "✓ ") + theme.fg("muted", `${details.operation} complete · ${details.sources.length} sources · ${details.outputLines} lines · ${formatSize(details.outputBytes)}${details.cached ? " · cached" : ""}`);
+			let text = theme.fg("success", `${details.operation} complete`) + theme.fg("muted", ` · ${details.sources.length} sources · ${details.outputLines} lines · ${formatSize(details.outputBytes)}${details.cached ? " · cached" : ""}`);
 			if (details.truncation?.truncated) text += theme.fg("warning", " · output truncated");
 			if (options.expanded) {
 				const content = result.content.find((item) => item.type === "text");
@@ -1460,7 +1485,7 @@ export default function codexWebSearchExtension(pi: ExtensionAPI, dependencies: 
 			return new Text(text, 0, 0);
 		},
 	};
-	pi.registerTool({
+	registerWebTool({
 		...common, name: "web_search", label: "Web Search", parameters: WebSearchParams, renderCall: callRenderer("web_search"),
 		description: "Search through Codex and return sources, references, and structured metadata. Supports up to four queries, recency/domain filters, access modes, and approximate location. Live by default. Long output is truncated and saved to a temporary file.",
 		promptSnippet: "Search the internet for current facts, documentation, news, and sources",
@@ -1482,21 +1507,21 @@ export default function codexWebSearchExtension(pi: ExtensionAPI, dependencies: 
 			return finishToolResult("search", result, length);
 		},
 	});
-	pi.registerTool({
+	registerWebTool({
 		...common, name: "web_fetch", label: "Web Fetch", parameters: WebFetchParams, renderCall: callRenderer("web_fetch"),
 		description: "Open a public URL or search reference. References use their Codex session; standalone live URLs first use bounded, DNS-pinned, redirect-validated HTTP fetching, then fall back to Codex on eligible failures even without a prior search. URL safety refusals never trigger fallback. Cached/indexed modes only use Codex. Supports zero-based line labels, local cache refresh, and response-length budgets; full truncated output is saved to a file.",
 		promptSnippet: "Open a search result or public URL and extract readable page content",
 		prepareArguments: (args) => prepareUrlArguments(args) as WebFetchInput,
 		async execute(_id, params, signal, _onUpdate, ctx) { return finishToolResult("fetch", await navigate(ctx, params, signal), params.response_length ?? "medium", params.url_or_ref); },
 	});
-	pi.registerTool({
+	registerWebTool({
 		...common, name: "web_find", label: "Web Find", parameters: WebFindParams, renderCall: callRenderer("web_find"),
 		description: "Find literal text in a public page or search reference. Uses the selected Codex session or safe local HTTP fetching/cache, with a Codex fallback on eligible live-mode failures even without a prior search. URL safety refusals never trigger fallback. Local matches have zero-based line labels matching web_fetch's line parameter. Cached/indexed modes never use local fetching. Long output is truncated and saved to a file.",
 		promptSnippet: "Find text within a public page or prior search result",
 		prepareArguments: (args) => prepareUrlArguments(args) as WebFindInput,
 		async execute(_id, params, signal, _onUpdate, ctx) { return finishToolResult("find", await navigate(ctx, params, signal), params.response_length ?? "medium", params.url_or_ref); },
 	});
-	pi.registerTool({
+	registerWebTool({
 		...common, name: "web_run", label: "Web Commands", parameters: WebRunParams, renderCall: callRenderer("web_run"),
 		description: "Run up to 16 Codex web commands in one request: search_query, open, find, click (numbered page link), finance, weather, sports, time, and experimental image_query/PDF screenshot. References must all belong to one search_session; pass its handle. Uses Codex only, respecting cached/indexed/live modes. Media returns available metadata and validated inline image blocks, never downloads remote image URLs automatically. Availability of specialized/media commands depends on the backend.",
 		promptSnippet: "Batch web navigation, follow numbered links, or request specialized web data",
@@ -1536,6 +1561,11 @@ export default function codexWebSearchExtension(pi: ExtensionAPI, dependencies: 
 				refs: new Set(saved.refs), urlRefs: new Map(saved.urlRefs ?? []), revision: saved.revision ?? 0, updatedAt: now() });
 		}
 	}
+	pi.on("tool_result", async (event) => {
+		if (!WEB_TOOL_NAMES.has(event.toolName) || !event.isError) return;
+		const message = event.content.filter((item) => item.type === "text").map((item) => item.text).join("\n");
+		return { details: { ...(isRecord(event.details) ? event.details : {}), webFailure: webErrorPresentation(message) } };
+	});
 	pi.on("session_start", async (_event, ctx) => rebuild(ctx));
 	pi.on("session_tree", async (_event, ctx) => rebuild(ctx));
 	pi.on("session_shutdown", async () => reset());
