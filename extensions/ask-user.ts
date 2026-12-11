@@ -7,7 +7,7 @@
  * - An always-present "Write my own answer" option
  * - Bounded, width-aware tab navigation with a final review/submit page
  * - Abort-aware custom UI that distinguishes dismissal from cancellation
- * - Compact result history shows two questions; expand for all questions and descriptions
+ * - Result history includes every option's description; expand beyond two questions
  */
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
@@ -896,7 +896,7 @@ export default function askUser(pi: ExtensionAPI) {
             ? theme.fg("success", theme.bold(`✓ ${label}`))
             : theme.fg("muted", `  ${label}`);
           lines.push(`  ${styled}`);
-          if (expanded && option.description) {
+          if (option.description) {
             lines.push(`      ${theme.fg("muted", option.description)}`);
           }
         });
