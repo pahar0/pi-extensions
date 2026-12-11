@@ -15,6 +15,7 @@ import {
 	type ExtensionAPI,
 	type ExtensionContext,
 	type KeybindingsManager,
+	type UsageRecord,
 } from "@earendil-works/pi-coding-agent";
 import {
 	CURSOR_MARKER,
@@ -219,6 +220,7 @@ export async function generateSuggestion(
 	draft: string,
 	ctx: ExtensionContext,
 	signal: AbortSignal,
+	recordUsage?: (record: UsageRecord) => void,
 ): Promise<string> {
 	const model = ctx.modelRegistry.find(SUGGESTION_PROVIDER, SUGGESTION_MODEL_ID);
 	if (!model) throw new Error(`Prompt-assist model ${SUGGESTION_PROVIDER}/${SUGGESTION_MODEL_ID} is unavailable`);
@@ -254,6 +256,7 @@ export async function generateSuggestion(
 		if (kind === "next-message") throw new Error("The model did not finish with a text-only suggestion");
 		return "";
 	}
+	recordUsage?.({ kind: "prompt_assist", provider: response.provider, model: response.model, usage: response.usage });
 	const text = response.content.filter((block) => block.type === "text").map((block) => block.text).join("\n");
 	if (kind === "completion") return suggestionSuffix(draft, parseModelCompletion(text));
 	const suggestion = parseNextMessage(text);
@@ -542,7 +545,7 @@ export default function promptAssist(pi: ExtensionAPI) {
 			const nextEditor = new PromptAssistEditor(tui, editorTheme, keybindings, {
 				requestSuggestion: async (kind, text, signal) => {
 					if (!sessionActive || !currentContext) return "";
-					return generateSuggestion(kind, text, currentContext, signal);
+					return generateSuggestion(kind, text, currentContext, signal, (record) => pi.appendUsage?.(record));
 				},
 				unavailableReason,
 				contextKey: () => currentContext ? suggestionContextKey(currentContext) : "",
