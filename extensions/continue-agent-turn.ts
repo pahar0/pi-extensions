@@ -1,4 +1,4 @@
-// Last verified working with Pi v1.5.0
+// Last verified working with Pi v1.9.1
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Key } from "@earendil-works/pi-tui";
 

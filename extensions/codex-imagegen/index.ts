@@ -1,3 +1,4 @@
+// Last verified working with Pi v1.9.1
 // Codex tool schema/guidance adapted for Pi. Copyright 2025 OpenAI.
 // Apache-2.0; see LICENSE.codex, NOTICE.codex and UPSTREAM.md.
 import { Type } from "typebox";
